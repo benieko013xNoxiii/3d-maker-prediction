@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Maker Prediction</title>
+<meta name="claude:search" content="Aplikasi web 3D untuk menjelajahi medan dari file DTM dan foto udara GeoTIFF milik sendiri, seperti game jalan-jalan dengan kontrol WASD dan mode drone. Ada kompas, minimap, peta penuh untuk pindah lokasi, klinometer lereng, penanda lapangan dan laporan. Dilengkapi data contoh dummy. Dasar untuk simulasi dan prediksi revegetasi.">
+<style>
+/*KITCSS*/
+#mis{width:310px}
+#mis .r{display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:12px;border-bottom:1px solid var(--line)}
+#mis .r span:first-child{color:var(--mut)}
+#mis .r span:last-child{text-align:right}
+#load{margin-top:8px;font-size:11px;color:var(--mut)}
+#yearbox.off{opacity:.55}
+.sbox{max-width:680px}
+.files{display:grid;gap:8px;margin:6px 0 14px}
+.fi{display:grid;grid-template-columns:170px 1fr;align-items:center;gap:10px;padding:9px 12px;border:1px dashed rgba(255,255,255,.25);border-radius:10px;background:rgba(255,255,255,.04)}
+.fi.ok{border-style:solid;border-color:#57c25a;background:rgba(87,194,90,.08)}
+.fi b{font-size:12.5px}.fi small{display:block;color:var(--mut);font-size:11px}
+.fi label{cursor:pointer;justify-self:start;font-size:12px;padding:6px 12px;border-radius:16px;background:rgba(255,255,255,.12)}
+.fi .nm{font-size:11.5px;color:#cfe;word-break:break-all;margin-left:8px}
+.fi input{display:none}
+.drop{font-size:11.5px;color:var(--mut);margin:-4px 0 12px}
+body.dragover .sbox{outline:2px dashed var(--o);outline-offset:6px}
+.priv{font-size:11px;color:#9fd99a;margin-top:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+#busy{position:absolute;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(6,12,8,.6)}
+#busy.show{display:flex}
+#busy .sbox{text-align:center;min-width:320px}
+.lbl{position:absolute;left:14px;top:50%;transform:translateY(-50%)}
+#tag{left:50%;bottom:14px;transform:translateX(-50%);padding:4px 12px;font-size:10.5px;color:var(--mut)}
+.gbox{margin:4px 0 14px;padding:12px 14px;border-radius:12px;background:rgba(242,165,65,.08);border:1px solid rgba(242,165,65,.35)}
+.sites{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.sites .btn{font-size:14px;padding:9px 18px;background:#2f7d34;color:#eaffe6}
+.sites .btn.last{box-shadow:0 0 0 2px var(--o)}
+#localBox{margin:0 0 14px;font-size:12.5px;color:#cfdccf}
+#localBox summary{cursor:pointer;color:var(--mut);margin-bottom:8px}
+#relogin{left:50%;top:60px;transform:translateX(-50%);padding:8px 14px;display:none;align-items:center;gap:10px;z-index:25}
+#relogin.show{display:flex}
+body.pre #relogin{display:none}
+</style>
+</head>
+<body class="pre">
+<div id="mis" class="hud glass"><div class="k">DATA AREA</div><h2 id="siteName">—</h2><div id="info"></div><div id="load"></div></div>
+<div id="compass" class="hud glass"></div>
+<div id="yearbox" class="hud glass off"><div class="t">Prediksi tahun <kbd>[</kbd> <kbd>]</kbd> · aktif setelah ada titik tanam</div><div id="year"></div></div>
+<div id="keys" class="hud glass">
+  <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> jalan · <kbd>Shift</kbd> lari · <kbd>Space</kbd> lompat<br>
+  <kbd>E</kbd>/klik periksa titik · <kbd>Q</kbd> tutup<br>
+  <kbd>G</kbd> tancap penanda · <kbd>F</kbd> drone · <kbd>C</kbd> turun<br>
+  <kbd>M</kbd> peta · <kbd>Tab</kbd> laporan · <kbd>B</kbd> penanda · <kbd>H</kbd> HUD<br>
+  <kbd>V</kbd> tampil/sembunyi pohon
+</div>
+<div id="card" class="hud glass"></div>
+<div id="stat" class="hud glass">
+  <div id="where"></div>
+  <div class="r"><span>Mode</span><span id="mode"></span></div>
+  <div class="r"><span>Koordinat (UTM)</span><span id="coord"></span></div>
+  <div class="r"><span>Elevasi tanah</span><span id="elev"></span></div>
+  <div class="r" id="slopebox"><span>Klinometer (lereng)</span><span id="slope"></span></div>
+</div>
+<div id="mini" class="hud glass"><canvas id="minimap" width="200" height="200"></canvas><small>Radius 300 m · <kbd>M</kbd> peta penuh</small></div>
+<div id="cross" class="hud"></div>
+<div id="prompt" class="hud glass"></div>
+<div id="toasts" class="hud"></div>
+<div id="tag" class="hud glass">3D Maker Prediction · v03</div>
+
+<div id="start" class="ov show"><div class="sbox glass">
+  <div class="k">SIMULASI &amp; PREDIKSI REVEGETASI</div>
+  <h1>3D Maker Prediction</h1>
+  <p>Jelajahi area revegetasi dalam 3D: medan dari DTM, permukaan dari foto udara, jamrek, jalan, dan batas IUP. Data diambil langsung dari folder Google Drive tim.</p>
+  <div class="gbox">
+    <div class="row"><button class="btn" id="gBtn">Masuk dengan Google</button><span id="gUser" class="nm"></span></div>
+    <div id="gMsg" class="hint"></div>
+    <div id="sites" class="sites"></div>
+  </div>
+  <details id="localBox"><summary>Buka dari file di komputer (tanpa login)</summary>
+  <div class="files">
+    <div class="fi" id="fDtm"><div><b>DTM / DEM</b><small>GeoTIFF elevasi · wajib</small></div><div class="row"><label>Pilih file<input type="file" accept=".tif,.tiff" data-k="dtm"></label><span class="nm"></span></div></div>
+    <div class="fi" id="fOrtho"><div><b>Ortho / foto udara</b><small>GeoTIFF RGB · opsional</small></div><div class="row"><label>Pilih file<input type="file" accept=".tif,.tiff" data-k="ortho"></label><span class="nm"></span></div></div>
+    <div class="fi" id="fBatas"><div><b>Batas area</b><small>GeoJSON · opsional</small></div><div class="row"><label>Pilih file<input type="file" accept=".geojson,.json" data-k="batas"></label><span class="nm"></span></div></div>
+  </div>
+  <div class="drop">Atau seret (drag &amp; drop) file-file tersebut ke jendela ini.</div>
+  <button class="btn sec" id="startBtn" disabled>Bangun dunia 3D dari file ▶</button>
+  </details>
+  <div class="grid">
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> bergerak, mouse melihat</div><div><kbd>Shift</kbd> lari · <kbd>Space</kbd> lompat</div>
+    <div><kbd>F</kbd> mode drone (Space naik, C turun)</div><div><kbd>G</kbd> tancap penanda lereng</div>
+    <div><kbd>M</kbd> peta (klik = pindah) · <kbd>V</kbd> pohon</div><div><kbd>Tab</kbd> laporan · <kbd>H</kbd> sembunyikan HUD</div>
+  </div>
+  <div class="row"><button class="btn sec" id="demoBtn">Coba data contoh (dummy)</button></div>
+  <div class="priv">🔒 Data hanya bisa dibuka akun Google yang diberi akses ke folder Drive. Aplikasi ini tidak menyimpan data di server lain.</div>
+</div></div>
+<div id="relogin" class="hud glass"><span>Sesi login Google habis.</span> <button class="btn sec" id="reloginBtn">Masuk lagi</button></div>
+<div id="busy"><div class="sbox glass"><div class="k">MEMUAT</div><h2 id="busyMsg" style="margin:6px 0 0">Membaca data…</h2></div></div>
+<div id="pause" class="ov"><div class="sbox glass"><div class="k">JEDA</div><h1>Klik untuk lanjut</h1><p>Tekan <kbd>Tab</kbd> untuk laporan, <kbd>M</kbd> untuk peta.</p></div></div>
+<div id="map" class="ov"><div class="mbox glass"><div class="mh"><b>Peta area · klik untuk pindah lokasi</b><button class="btn sec" id="mapClose">Tutup [M]</button></div><canvas id="bigmap"></canvas></div></div>
+<div id="report" class="ov"><div class="rbox glass"><div id="reportBody"></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="reportCopy">Salin laporan</button><button class="btn sec" id="reportClose">Kembali ke lapangan [Tab]</button></div></div></div>
+<script>/*APP*/</script>
+</body>
+</html>
