@@ -95,7 +95,7 @@ o):null,r=Ln(n),l=a?Pn(a,s?new TextDecoder().decode(s):void 0):[],u=zn(i),f=[];r
 coordinates:p.coordinates};c=Oe(c,x=>[x[0],x[1]]),u&&(c=Oe(c,u)),In(c)&&f.push({geometry:c,properties:l[h]||{}})}),{name:t.base,feats:f,crsNote:i?u?"d\
 iubah ke UTM 50N":"UTM 50N":"tanpa .prj (dianggap UTM 50N)"}}function Ve(t){let e=/^(\d{4})_(\d{4})/.exec(t);if(e)return{key:e[1]+"-"+e[2],label:`${e[1]}\
 \u2013${e[2]}`,sort:+e[2]*100+12};if(e=/^(\d{2})(\d{2})[_\s-]/.exec(t),e&&+e[2]>=1&&+e[2]<=12){let n=2e3+ +e[1];return{key:e[1]+e[2],label:`${["Jan","\
-Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"][+e[2]-1]} ${n}`,sort:n*100+ +e[2]}}return{key:t,label:t,sort:0}}var nn="v03.4",H=t=>document.getElementById(t),J=(t,e,n)=>Math.max(e,Math.min(n,t)),_=(t,e=1)=>Number(t).toLocaleString("id-ID",{minimumFractionDigits:e,
+Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"][+e[2]-1]} ${n}`,sort:n*100+ +e[2]}}return{key:t,label:t,sort:0}}var nn="v03.5",H=t=>document.getElementById(t),J=(t,e,n)=>Math.max(e,Math.min(n,t)),_=(t,e=1)=>Number(t).toLocaleString("id-ID",{minimumFractionDigits:e,
 maximumFractionDigits:e}),rt=[62,74,60],ct=25;async function Se(t){return Re(await _n(t),t.name,t.size)}async function Re(t,e,n){let a=await t.getImageCount(),
 o=[];for(let m=0;m<a;m++)o.push(await t.getImage(m));let s=o[0],i=(m,g)=>{try{return m.fileDirectory.getValue(g)}catch{return}},[r,l]=s.getOrigin(),[u,
 f]=s.getResolution(),p=s.getWidth(),h=s.getHeight(),c={minx:r,maxy:l,maxx:r+p*u,miny:l+h*f},x=o.filter(m=>!((i(m,"NewSubfileType")||0)&4)).map(m=>({im:m,
@@ -223,8 +223,8 @@ return{mesh:P,h:u,seg:a}}function fn(t,e){let n=q.base;!n||!n.maskData||(n.maskD
 250,o=[];for(let s of q.active){let i=Math.max(0,Math.hypot(s.cx-t,s.cz-e)-F*.7),r=-1;for(let l=0;l<Lt.length;l++)if(i<Lt[l].dist*a){r=l;break}s.want=
 r,r<0&&s.mesh&&i>Lt[Lt.length-1].dist*a*1.15&&Yn(s),r>=0&&r!==s.lod&&!s.loading&&!(s.failAt&&performance.now()-s.failAt<8e3)&&o.push([i,s])}o.sort((s,i)=>s[0]-
 i[0]),q.queue=o.length;for(let[,s]of o){if(_t>=Zn)break;let i=s.want;s.loading=!0,_t++,qn(s,i).then(r=>{if(_t--,s.loading=!1,s.want<0){$e(r.mesh);return}
-let l=s.mesh;s.mesh=r.mesh,s.h=r.h,s.seg=r.seg,s.lod=i,nt.add(r.mesh),l&&$e(l),q.loaded++,fn(s,1)}).catch(r=>{_t--,s.loading=!1,s.failAt=performance.now(),
-console.error("Petak gagal dimuat",s.key,r)})}}function Ze(t,e){let n=[];for(let a of t.features||[]){let o=a.geometry;if(!o)continue;let s=a.properties||
+let l=s.mesh;s.mesh=r.mesh,s.h=r.h,s.seg=r.seg,s.lod=i,nt.add(r.mesh),l&&$e(l),q.loaded++,fn(s,255)}).catch(r=>{_t--,s.loading=!1,s.failAt=performance.
+now(),console.error("Petak gagal dimuat",s.key,r)})}}function Ze(t,e){let n=[];for(let a of t.features||[]){let o=a.geometry;if(!o)continue;let s=a.properties||
 {},i=String(s.jenis||s.JENIS||s.type||"batas"),r=o.type==="Polygon"?[o.coordinates]:o.type==="MultiPolygon"?o.coordinates:[];for(let l of r)n.push({jenis:i,
 rings:l,props:s})}return{name:e,features:n}}function Me(t){for(let e of t.features){e.bb=[1e18,1e18,-1e18,-1e18];for(let[n,a]of e.rings[0])e.bb[0]=Math.
 min(e.bb[0],n),e.bb[1]=Math.min(e.bb[1],a),e.bb[2]=Math.max(e.bb[2],n),e.bb[3]=Math.max(e.bb[3],a)}t.kinds=[...new Set(t.features.map(e=>e.jenis))];for(let e of t.

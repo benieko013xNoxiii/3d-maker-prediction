@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03.4';
+const VERSION = 'v03.5';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -504,7 +504,7 @@ function updateTiles() {
       if (t.want < 0) { disposeMesh(r.mesh); return; }
       const old = t.mesh; t.mesh = r.mesh; t.h = r.h; t.seg = r.seg; t.lod = lod; scene.add(r.mesh);
       if (old) disposeMesh(old);
-      W.loaded++; setMask(t, 1);
+      W.loaded++; setMask(t, 255);
     }).catch(err => { inflight--; t.loading = false; t.failAt = performance.now(); console.error('Petak gagal dimuat', t.key, err); });
   }
 }
