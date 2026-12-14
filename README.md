@@ -8,3 +8,5 @@ Aplikasi web 3D untuk simulasi dan prediksi revegetasi. Medan dari DTM, permukaa
 - `tools/build.py` — membangun `public/` dan versi offline: `npm install && python3 tools/build.py`.
 
 Repo ini tidak berisi data perusahaan. Data tetap di Google Drive dan hanya bisa dibaca akun yang diberi akses.
+
+Vercel tersambung ke repo ini: setiap push ke `main` otomatis terpasang.
