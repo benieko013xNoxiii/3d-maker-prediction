@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03.3';
+const VERSION = 'v03.4';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -157,7 +157,7 @@ function makeDemo() {
   // batas contoh: lingkaran jamrek + buffer
   const ring = (x, y, r) => { const p = []; for (let a = 0; a <= 48; a++) p.push([x + r * Math.cos(a / 48 * 2 * Math.PI), y + r * Math.sin(a / 48 * 2 * Math.PI)]); return p; };
   const batas = { name: 'DUMMY_batas', features: [
-    ...blobs.map(([x, y, r]) => ({ jenis: 'jamrek', rings: [ring(x, y, r)] })),
+    ...blobs.map(([x, y, r], i) => ({ jenis: 'jamrek', rings: [ring(x, y, r)], props: i % 3 ? { NAMA_AREA: `Blok Contoh ${i + 1}`, TAHUN_TANA: 2017 + (i % 8), JENIS_TANA: 'Sengon Laut, Johar, Kayu Putih' } : { NAMA_AREA: `Blok Contoh ${i + 1}`, TAHUN_TANA: 2024, SENGON_LAU: 900 + i * 37, JOHAR: 700 + i * 21, KAYU_PUTIH: 400 + i * 13, GEMPOL: 120 } })),
   ] };
   return { dtm, ortho, batas, jam };
 }
@@ -519,7 +519,7 @@ function parseBatas(json, name) {
     const props = f.properties || {};
     const jenis = String(props.jenis || props.JENIS || props.type || 'batas');
     const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
-    for (const p of polys) feats.push({ jenis, rings: p });
+    for (const p of polys) feats.push({ jenis, rings: p, props });
   }
   return { name, features: feats };
 }
@@ -529,7 +529,69 @@ function prepBatas(B) {
     for (const [x, y] of f.rings[0]) { f.bb[0] = Math.min(f.bb[0], x); f.bb[1] = Math.min(f.bb[1], y); f.bb[2] = Math.max(f.bb[2], x); f.bb[3] = Math.max(f.bb[3], y); }
   }
   B.kinds = [...new Set(B.features.map(f => f.jenis))];
+  for (const f of B.features) {
+    f.ha = f.rings.reduce((a, r, i) => a + (i ? -1 : 1) * Math.abs(ringArea(r)), 0) / 1e4;
+    if (!f.rec) f.rec = { props: f.props || {}, period: f.period || '', file: '' };
+    f.rec.ha = (f.rec.ha || 0) + f.ha; (f.rec.parts = f.rec.parts || []).push(f);
+  }
+  B.recs = [...new Set(B.features.filter(f => /jamrek/i.test(f.jenis)).map(f => f.rec))];
+  for (const r of B.recs) { r.info = jamrekInfo(r); let bx = [1e18, 1e18, -1e18, -1e18]; for (const f of r.parts) bx = [Math.min(bx[0], f.bb[0]), Math.min(bx[1], f.bb[1]), Math.max(bx[2], f.bb[2]), Math.max(bx[3], f.bb[3])]; r.bb = bx; const big = r.parts.reduce((a, f) => f.ha > a.ha ? f : a); r.lab = labelPoint(big); }
   return B;
+}
+function ringArea(r) { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] + r[i][0]) * (r[j][1] - r[i][1]); return a / 2; }
+function labelPoint(f) {
+  // titik label: pusat kotak bila di dalam poligon, jika tidak titik tengah garis horizontal terpanjang
+  const [x0, y0, x1, y1] = f.bb, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, r = f.rings[0];
+  if (inRing(r, cx, cy)) return [cx, cy];
+  let best = [r[0][0], r[0][1]], bl = 0;
+  for (let k = 1; k < 10; k++) {
+    const y = y0 + (y1 - y0) * k / 10, xs = [];
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y)) xs.push(xi + (y - yi) * (xj - xi) / (yj - yi)); }
+    xs.sort((a, b) => a - b); for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > bl) { bl = xs[i + 1] - xs[i]; best = [(xs[i] + xs[i + 1]) / 2, y]; }
+  }
+  return best;
+}
+// ---------- informasi jamrek dari atribut SHP ----------
+const SP_NAMES = { SENGON_LAU: 'Sengon Laut', SENGON_BUT: 'Sengon Buto', KAYU_PUTIH: 'Kayu Putih', KAYU_AFRIK: 'Kayu Afrika', BALIK_ANGI: 'Balik Angin', JARAK_PAYU: 'Jarak Payung', MACARANG: 'Mahang (Macaranga)' };
+const NOT_SP = /^(OBJECTID|FID|ID|SITE|BLOK|NAMA|LUAS|TAHUN|BULAN|JARAK_TANA|KEBERHASIL|KETERANGAN|LAYER|EASTING|NORTHING|SHAPE|SPOT|JALUR|HYDRO|PATH|JUMLAH|TOTAL|PERSEN|KODE|NO\b)/i;
+const firstOf = (P, keys) => { for (const k of keys) { const v = P[k]; if (v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '0') return v; } return null; };
+const pretty = (k) => SP_NAMES[k.toUpperCase()] || k.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+function jamrekInfo(rec) {
+  const P = {}; for (const [k, v] of Object.entries(rec.props || {})) P[k.toUpperCase()] = typeof v === 'string' ? v.trim() : v;
+  let th = firstOf(P, ['TAHUN_TANA', 'TAHUN_TANAM', 'THN_TANAM', 'TAHUN']);
+  if (th) th = String(Math.round(+th) || th);
+  if (!th) { const m = /(20\d\d)/.exec(String(P.PATH || '') + ' ' + (rec.file || '')); if (m && !/^\d{4}_\d{4}/.test(rec.file || '')) th = m[1]; else if (m && P.PATH) th = m[1]; }
+  const luasAttr = +firstOf(P, ['LUAS_AREAL', 'LUAS_HA', 'LUAS', 'LUAS_ARE_1']) || null;
+  const sp = [];
+  for (const [k, v] of Object.entries(P)) { if (NOT_SP.test(k)) continue; const n = typeof v === 'number' ? v : (/^\s*\d+(\.0+)?\s*$/.test(String(v ?? '')) ? +v : NaN); if (n > 0) sp.push([pretty(k), Math.round(n)]); }
+  sp.sort((a, b) => b[1] - a[1]);
+  const jenisTeks = firstOf(P, ['JENIS_TANA', 'JENIS_TANAM', 'JENIS']);
+  return {
+    nama: firstOf(P, ['NAMA_AREA', 'NAMA', 'NAMA_BLOK']) || '', blok: firstOf(P, ['BLOK']) || '', tahun: th || '', luasAttr,
+    bulan: firstOf(P, ['BULAN_TANA', 'BULAN_TANAM']) || '', jarak: firstOf(P, ['JARAK_TANA', 'JARAK_TANAM']) || '',
+    hasil: firstOf(P, ['KEBERHASIL']) || '', sulam: firstOf(P, ['TAHUN_STL']) ? `${Math.round(+P.TAHUN_STL)}${P.BULAN_STL ? ' · ' + P.BULAN_STL : ''}` : '',
+    sp, jenisTeks: jenisTeks ? String(jenisTeks).split(/\s*,\s*/).filter(Boolean) : [],
+  };
+}
+function jamrekHTML(rec) {
+  const I = rec.info, tot = I.sp.reduce((a, x) => a + x[1], 0);
+  let h = `<div class="ck">AREA JAMREK</div><h3>${esc(I.nama || 'Tanpa nama')}</h3><div class="cs">${I.blok ? 'Blok ' + esc(I.blok) + ' · ' : ''}${esc(rec.period || '')}</div><table>
+    <tr><td>Tahun tanam</td><td><b>${esc(I.tahun || '—')}</b>${I.bulan ? `<br><span class="cs">${esc(I.bulan)}</span>` : ''}</td></tr>
+    <tr><td>Luas</td><td><b>${fmt(I.luasAttr || rec.ha, 2)} ha</b>${I.luasAttr ? `<br><span class="cs">dari atribut · luas gambar ${fmt(rec.ha, 2)} ha</span>` : '<br><span class="cs">dihitung dari batas</span>'}</td></tr>
+    ${I.jarak ? `<tr><td>Jarak tanam</td><td>${esc(I.jarak)} m</td></tr>` : ''}${I.hasil ? `<tr><td>Keberhasilan</td><td>${esc(I.hasil)}</td></tr>` : ''}${I.sulam ? `<tr><td>Sulam</td><td>${esc(I.sulam)}</td></tr>` : ''}
+    ${rec.parts.length > 1 ? `<tr><td>Bagian</td><td>${rec.parts.length} poligon</td></tr>` : ''}</table>`;
+  if (I.sp.length) h += `<h4>Jenis & jumlah pohon</h4><table>${I.sp.map(([n, c]) => `<tr><td>${esc(n)}</td><td>${c.toLocaleString('id-ID')} batang</td></tr>`).join('')}<tr><td><b>Total</b></td><td><b>${tot.toLocaleString('id-ID')} batang</b>${(I.luasAttr || rec.ha) ? ` · ${fmt(tot / (I.luasAttr || rec.ha), 0)}/ha` : ''}</td></tr></table><div class="hint">Sumber: atribut boundary jamrek.</div>`;
+  else if (I.jenisTeks.length) h += `<h4>Jenis tanaman</h4><div class="cs" style="margin-top:4px">${I.jenisTeks.map(esc).join(', ')}</div><div class="hint">Jumlah per jenis belum ada di atribut; nanti dihitung dari SHP titik tanam.</div>`;
+  else h += `<div class="hint">Jenis & jumlah pohon belum ada; nanti dihitung dari SHP titik tanam.</div>`;
+  return h;
+}
+function recAt(e, n) {
+  if (!D.batas || !D.batas.recs) return null; let best = null;
+  for (const f of D.batas.features) {
+    if (!/jamrek/i.test(f.jenis) || e < f.bb[0] || e > f.bb[2] || n < f.bb[1] || n > f.bb[3]) continue;
+    if (inRing(f.rings[0], e, n) && !f.rings.slice(1).some(h => inRing(h, e, n)) && (!best || f.ha < best.ha)) best = f;
+  }
+  return best ? best.rec : null;
 }
 function inRing(r, x, y) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 function batasAt(e, n) {
@@ -645,7 +707,9 @@ function interact() {
     const p = c.p; const [E, N] = toUTM(p.x, p.z); const sl = slopeAt(p.x, p.z); const z = batasAt(E, N);
     html = `<div class="ck">TITIK TANAH</div><h3>${fmt(hAt(p.x, p.z), 2)} m dpl</h3><div class="cs">${z && z.size ? [...z].join(', ') : validAt(E, N) ? 'di luar batas' : 'di luar data DTM'}</div><table>
       <tr><td>Koordinat</td><td>E ${fmt(E, 1)} · N ${fmt(N, 1)}</td></tr><tr><td>Lereng</td><td><span class="pill ${sl > SLOPE_MAX ? 'bad' : sl > 15 ? 'warn' : 'ok'}">${fmt(sl)}°</span> (${fmt(Math.tan(sl * Math.PI / 180) * 100, 0)}%)</td></tr>
-      <tr><td>Jarak</td><td>${fmt(camera.position.distanceTo(p), 1)} m</td></tr></table><div class="hint">Tekan G untuk menancapkan penanda di posisi berdiri.</div>`;
+      <tr><td>Jarak</td><td>${fmt(camera.position.distanceTo(p), 1)} m</td></tr></table>`;
+    const rec = recAt(E, N); if (rec) { const I = rec.info; html += `<table><tr><td>Area jamrek</td><td><b>${esc(I.nama || '—')}</b></td></tr><tr><td>Tahun tanam</td><td>${esc(I.tahun || '—')}</td></tr><tr><td>Luas</td><td>${fmt(I.luasAttr || rec.ha, 2)} ha</td></tr></table><div class="hint">Detail jenis & jumlah pohon: buka peta (M) lalu klik area ini.</div>`; }
+    else html += `<div class="hint">Tekan G untuk menancapkan penanda di posisi berdiri.</div>`;
   }
   cardRef = c; $('card').innerHTML = html; $('card').classList.add('show');
 }
@@ -706,29 +770,113 @@ function drawMini() {
   drawBatas(mctx, toPx, 1.5); drawFlags(mctx, toPx); drawArrow(mctx, Wd / 2, Wd / 2);
   mctx.fillStyle = '#fff'; mctx.font = 'bold 12px Segoe UI'; mctx.fillText('U', Wd / 2 - 4, 13);
 }
-function bigToPx(x, y) { const b = D.dtm.bounds; return [(x - b.minx) / (b.maxx - b.minx) * big.width, (b.maxy - y) / (b.maxy - b.miny) * big.height]; }
+// peta besar: zoom (roda / tombol), geser (seret), klik area = info, klik ganda = pindah
+const MV = { e0: 0, n0: 0, e1: 1, n1: 1, sel: null, img: null, imgView: null, tm: 0, drag: null };
+function mvFit() { const b = D.dtm.bounds; Object.assign(MV, { e0: b.minx, n0: b.miny, e1: b.maxx, n1: b.maxy }); mvAspect(); }
+function mvAspect() { // samakan rasio view dengan kanvas
+  const cx = (MV.e0 + MV.e1) / 2, cy = (MV.n0 + MV.n1) / 2, ar = big.width / big.height;
+  let w = MV.e1 - MV.e0, h = MV.n1 - MV.n0; if (w / h > ar) h = w / ar; else w = h * ar;
+  Object.assign(MV, { e0: cx - w / 2, e1: cx + w / 2, n0: cy - h / 2, n1: cy + h / 2 });
+}
+function bigToPx(x, y) { return [(x - MV.e0) / (MV.e1 - MV.e0) * big.width, (MV.n1 - y) / (MV.n1 - MV.n0) * big.height]; }
+function pxToUTM(u, v) { return [MV.e0 + u / big.width * (MV.e1 - MV.e0), MV.n1 - v / big.height * (MV.n1 - MV.n0)]; }
+function mvZoom(k, u = big.width / 2, v = big.height / 2) {
+  const b = D.dtm.bounds, [E, N] = pxToUTM(u, v);
+  const maxW = Math.max(b.maxx - b.minx, (b.maxy - b.miny) * big.width / big.height) * 1.2;
+  let w = (MV.e1 - MV.e0) * k; w = clamp(w, 150, maxW); const f = w / (MV.e1 - MV.e0);
+  Object.assign(MV, { e0: E - (E - MV.e0) * f, e1: E + (MV.e1 - E) * f, n0: N - (N - MV.n0) * f, n1: N + (MV.n1 - N) * f });
+  drawBig(); mvOrtho();
+}
+function mvOrtho() { // foto udara tajam untuk tampilan yang sedang dilihat
+  clearTimeout(MV.tm); if (!D.ortho) return;
+  MV.tm = setTimeout(async () => {
+    const v = { e0: MV.e0, n0: MV.n0, e1: MV.e1, n1: MV.n1 }, b = D.dtm.bounds;
+    if (v.e1 - v.e0 > (b.maxx - b.minx) * 0.7) { MV.img = null; return; } // tampilan penuh: cukup gambar ringkas
+    try { const c = await D.ortho.image(v.e0, v.n0, v.e1, v.n1, big.width, big.height); if (mapOpen && v.e0 === MV.e0 && v.n1 === MV.n1 && v.e1 === MV.e1) { MV.img = c; MV.imgView = v; drawBig(); } } catch (_) { }
+  }, 300);
+}
 function drawBig() {
-  bctx.drawImage(W.base.canvas, 0, 0, big.width, big.height);
-  drawBatas(bctx, bigToPx, 1.5); drawFlags(bctx, bigToPx);
+  const b = D.dtm.bounds, c = W.base.canvas, Wd = big.width, Hd = big.height;
+  bctx.fillStyle = `rgb(${OUTSIDE})`; bctx.fillRect(0, 0, Wd, Hd);
+  const kx = c.width / (b.maxx - b.minx), ky = c.height / (b.maxy - b.miny);
+  const [u0, v0] = bigToPx(b.minx, b.maxy), [u1, v1] = bigToPx(b.maxx, b.miny);
+  bctx.imageSmoothingEnabled = true; bctx.drawImage(c, 0, 0, c.width, c.height, u0, v0, u1 - u0, v1 - v0);
+  if (MV.img) { const iv = MV.imgView, [a0, b0] = bigToPx(iv.e0, iv.n1), [a1, b1] = bigToPx(iv.e1, iv.n0); bctx.drawImage(MV.img, a0, b0, a1 - a0, b1 - b0); }
+  void kx; void ky;
+  const zoom = (b.maxx - b.minx) / (MV.e1 - MV.e0);
+  drawBatas(bctx, bigToPx, zoom > 3 ? 2 : 1.5);
+  if (MV.sel) { // sorot area terpilih
+    bctx.fillStyle = 'rgba(255,223,90,.28)'; bctx.strokeStyle = '#fff'; bctx.lineWidth = 2.5;
+    for (const f of MV.sel.parts) { bctx.beginPath(); for (const r of f.rings) r.forEach(([x, y], i) => { const [u, v] = bigToPx(x, y); i ? bctx.lineTo(u, v) : bctx.moveTo(u, v); }); bctx.fill('evenodd'); bctx.stroke(); }
+  }
+  if (D.batas && D.batas.recs && zoom > 2.2) { // label tahun tanam saat diperbesar
+    bctx.font = `700 ${zoom > 6 ? 13 : 11}px Segoe UI, sans-serif`; bctx.textAlign = 'center'; bctx.textBaseline = 'middle';
+    for (const r of D.batas.recs) {
+      const [u, v] = bigToPx(r.lab[0], r.lab[1]); if (u < -40 || v < -20 || u > Wd + 40 || v > Hd + 20) continue;
+      const [ua] = bigToPx(r.bb[0], 0), [ub] = bigToPx(r.bb[2], 0); if (ub - ua < 26) continue;
+      const t = r.info.tahun || '?', lab = zoom > 6 && r.info.nama ? `${t} · ${r.info.nama}` : t;
+      const w = bctx.measureText(lab).width + 10; bctx.fillStyle = 'rgba(20,24,18,.72)'; bctx.fillRect(u - w / 2, v - 9, w, 18);
+      bctx.fillStyle = '#ffdf5a'; bctx.fillText(lab, u, v);
+    }
+    bctx.textAlign = 'start'; bctx.textBaseline = 'alphabetic';
+  }
+  drawFlags(bctx, bigToPx);
   const [E, N] = toUTM(player.x, player.z); const [u, v] = bigToPx(E, N); drawArrow(bctx, u, v, 1.3);
+  // skala
+  const mpp = (MV.e1 - MV.e0) / Wd, nice = [50, 100, 200, 500, 1000, 2000, 5000].find(x => x / mpp > 70) || 5000, L = nice / mpp;
+  bctx.fillStyle = 'rgba(20,24,18,.7)'; bctx.fillRect(10, Hd - 30, L + 20, 22); bctx.fillStyle = '#fff'; bctx.fillRect(20, Hd - 14, L, 3);
+  bctx.font = '600 11px Segoe UI, sans-serif'; bctx.fillText(nice >= 1000 ? nice / 1000 + ' km' : nice + ' m', 20, Hd - 18);
+}
+function showSel(rec) {
+  MV.sel = rec; const P = $('mapInfo');
+  if (!rec) { P.classList.remove('show'); drawBig(); return; }
+  P.innerHTML = jamrekHTML(rec) + `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="selGo">Pindah ke sini</button><button class="btn sec" id="selZoom">Perbesar</button><button class="btn sec" id="selClose">Tutup</button></div>`;
+  P.classList.add('show');
+  $('selGo').onclick = () => { const [E, N] = rec.lab; teleport(E, N); toast('📍 Pindah ke ' + esc(rec.info.nama || 'area jamrek')); toggleMap(); };
+  $('selZoom').onclick = () => { const m = 60; Object.assign(MV, { e0: rec.bb[0] - m, n0: rec.bb[1] - m, e1: rec.bb[2] + m, n1: rec.bb[3] + m }); mvAspect(); drawBig(); mvOrtho(); };
+  $('selClose').onclick = () => showSel(null);
+  drawBig();
 }
 function toggleMap() {
   mapOpen = !mapOpen; $('map').classList.toggle('show', mapOpen);
   if (mapOpen) {
     if (document.pointerLockElement) document.exitPointerLock(); $('pause').classList.remove('show');
     const b = D.dtm.bounds, ar = (b.maxx - b.minx) / (b.maxy - b.miny);
-    let w = innerWidth * 0.86, h = w / ar; if (h > innerHeight * 0.8) { h = innerHeight * 0.8; w = h * ar; }
-    big.width = w; big.height = h; drawBig();
-  } else if (!dragLook) lockPointer();
+    let w = innerWidth * 0.9, h = w / ar; if (h > innerHeight * 0.82) { h = innerHeight * 0.82; w = h * ar; }
+    w = Math.max(w, Math.min(innerWidth * 0.9, 760)); h = Math.min(innerHeight * 0.82, Math.max(h, 420));
+    const first = big.width !== Math.round(w) || big.height !== Math.round(h) || !MV.init;
+    big.width = Math.round(w); big.height = Math.round(h);
+    if (first) { MV.init = true; mvFit(); MV.img = null; } else mvAspect();
+    drawBig(); mvOrtho();
+  } else { clearTimeout(MV.tm); if (!dragLook) lockPointer(); }
 }
-big.addEventListener('click', (e) => {
-  const rc = big.getBoundingClientRect(), b = D.dtm.bounds;
-  const E = b.minx + (e.clientX - rc.left) / rc.width * (b.maxx - b.minx), N = b.maxy - (e.clientY - rc.top) / rc.height * (b.maxy - b.miny);
+const evPx = (e) => { const rc = big.getBoundingClientRect(); return [(e.clientX - rc.left) * big.width / rc.width, (e.clientY - rc.top) * big.height / rc.height]; };
+big.addEventListener('wheel', (e) => { e.preventDefault(); const [u, v] = evPx(e); mvZoom(Math.pow(1.0015, e.deltaY), u, v); }, { passive: false });
+big.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; const [u, v] = evPx(e); MV.drag = { u, v, e0: MV.e0, n0: MV.n0, e1: MV.e1, n1: MV.n1, moved: false }; big.setPointerCapture(e.pointerId); });
+big.addEventListener('pointermove', (e) => {
+  const [u, v] = evPx(e);
+  if (MV.drag) {
+    const d = MV.drag; if (Math.hypot(u - d.u, v - d.v) > 4) { d.moved = true; big.style.cursor = 'grabbing'; }
+    if (d.moved) { const k = (d.e1 - d.e0) / big.width, de = (u - d.u) * k, dn = (v - d.v) * k; Object.assign(MV, { e0: d.e0 - de, e1: d.e1 - de, n0: d.n0 + dn, n1: d.n1 + dn }); drawBig(); }
+    return;
+  }
+  const [E, N] = pxToUTM(u, v); big.style.cursor = recAt(E, N) ? 'pointer' : 'default';
+});
+big.addEventListener('pointerup', (e) => {
+  const d = MV.drag; MV.drag = null; big.style.cursor = 'default'; if (!d) return;
+  if (d.moved) { mvOrtho(); return; }
+  const [u, v] = evPx(e), [E, N] = pxToUTM(u, v); showSel(recAt(E, N));
+});
+big.addEventListener('dblclick', (e) => {
+  const [u, v] = evPx(e), [E, N] = pxToUTM(u, v);
   if (!validAt(E, N)) { toast('Lokasi itu di luar data DTM', 'bad'); return; }
   teleport(E, N); toast('📍 Pindah lokasi'); drawBig();
 });
+$('mapZin').onclick = () => mvZoom(1 / 1.6); $('mapZout').onclick = () => mvZoom(1.6);
+$('mapFit').onclick = () => { mvFit(); MV.img = null; drawBig(); };
+$('mapMe').onclick = () => { const [E, N] = toUTM(player.x, player.z), w = 900; Object.assign(MV, { e0: E - w / 2, e1: E + w / 2, n0: N - w / 2, n1: N + w / 2 }); mvAspect(); drawBig(); mvOrtho(); };
 $('mapClose').onclick = () => toggleMap();
-addEventListener('keydown', (e) => { if (mapOpen && e.code === 'KeyM' && paused) toggleMap(); if (e.code === 'Escape' && (mapOpen || reportOpen)) { if (mapOpen) toggleMap(); if (reportOpen) toggleReport(); } });
+addEventListener('keydown', (e) => { if (mapOpen && e.code === 'KeyM' && paused) toggleMap(); if (e.code === 'Escape' && (mapOpen || reportOpen)) { if (mapOpen && MV.sel) { showSel(null); return; } if (mapOpen) toggleMap(); if (reportOpen) toggleReport(); } });
 function teleport(E, N) {
   const [x, z] = toWorld(E, N); player.x = x; player.z = z; player.vy = 0;
   player.y = hAt(x, z) + (player.fly ? 40 : 0);
@@ -903,7 +1051,7 @@ async function openData(mode, site) {
       if (bj) { const B0 = parseBatas(JSON.parse(new TextDecoder().decode(await getBytes(bj))), bj.name); feats.push(...B0.features.filter(f => !(jamSets.length && /jamrek/i.test(f.jenis)))); }
       for (const set of jamSets) {
         const r = await readShp(set), p = periodOf(set.base); periods.push(p);
-        for (const f of r.feats) for (const rings of polysOf(f.geometry)) feats.push({ jenis: 'jamrek', period: p.label, rings });
+        for (const f of r.feats) { const rec = { props: f.properties, period: p.label, file: set.base }; for (const rings of polysOf(f.geometry)) feats.push({ jenis: 'jamrek', period: p.label, rings, rec }); }
       }
       for (const set of groupShp(F['06_pendukung'] || []).filter(x => /jalan|road/i.test(x.base))) {
         const r = await readShp(set);

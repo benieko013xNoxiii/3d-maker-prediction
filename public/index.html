@@ -88,7 +88,11 @@ kbd{display:inline-block;min-width:20px;padding:0 5px;border-radius:4px;backgrou
 #pause{cursor:pointer}
 #pause .sbox{text-align:center}
 #map .mbox,#report .rbox{padding:14px;position:relative}
-#bigmap{display:block;border-radius:8px;cursor:crosshair}
+#bigmap{display:block;border-radius:8px;cursor:default;touch-action:none}
+.mwrap{position:relative}.mhint{color:var(--mut);font-size:12px;margin-left:8px}.mtools{display:flex;gap:6px}.mtools .btn{padding:6px 12px}
+#mapInfo{position:absolute;top:10px;right:10px;width:320px;max-height:calc(100% - 20px);overflow:auto;padding:13px 15px;display:none}#mapInfo.show{display:block}
+#mapInfo .ck{font-size:10px;letter-spacing:.16em;font-weight:700;color:var(--o)}#mapInfo h3{margin:2px 0;font-size:17px}#mapInfo h4{margin:12px 0 0;color:var(--o);font-size:13px}#mapInfo .cs{color:var(--mut);font-size:12px}#mapInfo .hint{color:var(--mut);font-size:11px;margin-top:6px}
+#mapInfo table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}#mapInfo td{padding:4px 0;border-bottom:1px solid var(--line);vertical-align:top}#mapInfo td:first-child{color:var(--mut);width:42%;padding-right:8px}
 .mh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:20px}
 #report .rbox{width:min(720px,92vw);max-height:88vh;overflow:auto}
 #report h2{margin:0 0 2px;font-size:19px}#report h4{margin:16px 0 0;color:var(--o)}
@@ -151,7 +155,7 @@ body.pre #relogin{display:none}
 <div id="cross" class="hud"></div>
 <div id="prompt" class="hud glass"></div>
 <div id="toasts" class="hud"></div>
-<div id="tag" class="hud glass">3D Maker Prediction · v03.3</div>
+<div id="tag" class="hud glass">3D Maker Prediction · v03.4</div>
 
 <div id="start" class="ov show"><div class="sbox glass">
   <div class="k">SIMULASI &amp; PREDIKSI REVEGETASI</div>
@@ -182,7 +186,7 @@ body.pre #relogin{display:none}
 <div id="relogin" class="hud glass"><span>Sesi login Google habis.</span> <button class="btn sec" id="reloginBtn">Masuk lagi</button></div>
 <div id="busy"><div class="sbox glass"><div class="k">MEMUAT</div><h2 id="busyMsg" style="margin:6px 0 0">Membaca data…</h2></div></div>
 <div id="pause" class="ov"><div class="sbox glass"><div class="k">JEDA</div><h1>Klik untuk lanjut</h1><p>Tekan <kbd>Tab</kbd> untuk laporan, <kbd>M</kbd> untuk peta.</p></div></div>
-<div id="map" class="ov"><div class="mbox glass"><div class="mh"><b>Peta area · klik untuk pindah lokasi</b><button class="btn sec" id="mapClose">Tutup [M]</button></div><canvas id="bigmap"></canvas></div></div>
+<div id="map" class="ov"><div class="mbox glass"><div class="mh"><div><b>Peta area</b> <span class="mhint">gulir = zoom · seret = geser · klik area = info · klik ganda = pindah</span></div><div class="mtools"><button class="btn sec" id="mapZin" title="Perbesar">＋</button><button class="btn sec" id="mapZout" title="Perkecil">－</button><button class="btn sec" id="mapMe">Posisiku</button><button class="btn sec" id="mapFit">Semua</button><button class="btn sec" id="mapClose">Tutup [M]</button></div></div><div class="mwrap"><canvas id="bigmap"></canvas><div id="mapInfo" class="glass"></div></div></div></div>
 <div id="report" class="ov"><div class="rbox glass"><div id="reportBody"></div><div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="reportCopy">Salin laporan</button><button class="btn sec" id="reportClose">Kembali ke lapangan [Tab]</button></div></div></div>
 <script type="importmap">{"imports":{
 "three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
