@@ -26,7 +26,7 @@ export class Forest {
     this.models = []; this.ready = false; this.visible = true;
     this.n = 0; this.data = null; this.label = '';
     this.near = []; this.imp = null;
-    this.R0 = 19; this.R1 = 560; this.CAP0 = 60; this.CAP1 = 26000;
+    this.R0 = 19; this.R1 = 560; this.CAP0 = 60; this.CAP1 = 26000; this.lim0 = 60; this.lim1 = 26000;
     this.last = new THREE.Vector3(1e9, 0, 0);
   }
 
@@ -169,10 +169,10 @@ export class Forest {
         if (d > thinFrom && D[o + 5] < (d - thinFrom) / (R1 - thinFrom) * 0.7) continue;
         const h = D[o + 2], a = D[o + 3] | 0, y = hAt(x, z) - 0.05;
         Q.setFromAxisAngle(Y, D[o + 4]); P.set(x, y, z);
-        if (d < R0 && nearCnt[a] < this.CAP0) {
+        if (d < R0 && nearCnt[a] < this.lim0) {
           S.set(h, h, h); M.compose(P, Q, S);
           const n = this.near[a]; n.b.setMatrixAt(nearCnt[a], M); n.l.setMatrixAt(nearCnt[a], M); nearCnt[a]++;
-        } else if (ic < this.CAP1) {
+        } else if (ic < this.lim1) {
           const m = this.models[a]; S.set(h * m.impW, h * m.impH, h * m.impW); M.compose(P, Q, S);
           this.imp.setMatrixAt(ic, M); this.impArch.array[ic] = a; ic++;
         }

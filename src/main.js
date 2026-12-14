@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03';
+const VERSION = 'v03.1';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -548,6 +548,7 @@ addEventListener('keydown', (e) => {
     case 'KeyM': toggleMap(); break;
     case 'KeyH': hudHidden = !hudHidden; document.body.classList.toggle('nohud', hudHidden); break;
     case 'KeyB': toggleFlags(); break;
+    case 'KeyK': if (Q.auto) { Q.auto = false; applyQuality(0, 'manual'); } else if (Q.level < 2) applyQuality(Q.level + 1, 'manual'); else { Q.auto = true; applyQuality(1, 'manual'); } break;
     case 'KeyV': if (forest) { forest.setVisible(!forest.visible); forest.update(camera.position, player.fly, true); toast(forest.visible ? '🌳 Pohon: tampil' : 'Pohon: sembunyi'); } break;
     case 'KeyQ': closeCard(); break;
     case 'BracketRight': case 'BracketLeft': toast('Prediksi per tahun aktif setelah titik tanam dimuat'); break;
@@ -726,6 +727,32 @@ function drawCompass() {
   $('compass').innerHTML = html + `<b>${Math.round(deg)}°</b>`;
 }
 
+
+// ---------- kualitas grafis: Rendah / Sedang / Tinggi, otomatis menyesuaikan FPS ----------
+const QUALITY = [
+  { name: 'Rendah', pr: 0.75, shadow: false, lod: [170, 600, 1600], r0: 10, l0: 25, r1: 280, l1: 7000, fog: 2200 },
+  { name: 'Sedang', pr: 1.0, shadow: true, map: 1024, lod: [220, 800, 2200], r0: 15, l0: 40, r1: 420, l1: 16000, fog: 3000 },
+  { name: 'Tinggi', pr: 1.5, shadow: true, map: 2048, lod: [260, 900, 2800], r0: 19, l0: 60, r1: 560, l1: 26000, fog: 3800 },
+];
+const Q = { level: 1, auto: true, fogFar: 3000, lowT: 0, highT: 0 };
+try { const sv = JSON.parse(localStorage.getItem('3dmp_q') || 'null'); if (sv) { Q.level = clamp(sv.level | 0, 0, 2); Q.auto = !!sv.auto; } } catch (_) { }
+function applyQuality(lv, why) {
+  Q.level = clamp(lv, 0, 2); const c = QUALITY[Q.level];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, c.pr)); renderer.setSize(innerWidth, innerHeight);
+  if (sun.castShadow !== c.shadow) sun.castShadow = c.shadow;
+  if (c.shadow && sun.shadow.mapSize.x !== c.map) { sun.shadow.mapSize.set(c.map, c.map); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  LODS.forEach((L, i) => L.dist = c.lod[i]);
+  if (forest) { Object.assign(forest, { R0: c.r0, lim0: c.l0, R1: c.r1, lim1: c.l1 }); forest.update(camera.position, player.fly, true); }
+  Q.fogFar = c.fog; Q.lowT = Q.highT = 0;
+  try { localStorage.setItem('3dmp_q', JSON.stringify({ level: Q.level, auto: Q.auto })); } catch (_) { }
+  if (why) toast(`Grafis: ${c.name}${Q.auto ? ' (otomatis)' : ''}${why === 'auto' ? ' · disesuaikan dengan kecepatan laptop' : ''}`);
+}
+function autoQuality(fpsNow) {
+  if (!Q.auto || !started || paused && !dragLook) return;
+  if (fpsNow < 24 && Q.level > 0) { if (++Q.lowT >= 3) applyQuality(Q.level - 1, 'auto'); } else Q.lowT = 0;
+  if (fpsNow > 55 && Q.level < 2) { if (++Q.highT >= 15) applyQuality(Q.level + 1, 'auto'); } else Q.highT = 0;
+}
+
 // =====================================================================
 // LOOP
 // =====================================================================
@@ -768,7 +795,7 @@ function placeCamera(bob = 0) {
   const sn = ext * 2 / 2048, tx = Math.round(player.x / sn) * sn, tz = Math.round(player.z / sn) * sn;
   sun.target.position.set(tx, g0, tz); sun.position.copy(sun.target.position).addScaledVector(SUNDIR, 450);
   if (Math.abs(sun.shadow.camera.right - ext) > 5) { Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext }); sun.shadow.camera.updateProjectionMatrix(); }
-  scene.fog.near = 700 + alt * 2; scene.fog.far = 3800 + alt * 6;
+  scene.fog.far = Q.fogFar + alt * 6; scene.fog.near = Math.min(700, Q.fogFar * 0.25) + alt * 2;
 }
 function hud() {
   target = findTarget();
@@ -797,7 +824,7 @@ function loop() {
     if (forest) forest.tick(nowT / 1000);
     if (started) { hud(); miniT += dt; if (miniT > 0.08) { miniT = 0; drawMini(); } }
   }
-  frames++; const now = performance.now(); if (now - fpsT0 > 1000) { fps = Math.round(frames * 1000 / (now - fpsT0)); frames = 0; fpsT0 = now; $('tag').textContent = `3D Maker Prediction · ${VERSION} · ${fps} FPS`; }
+  frames++; const now = performance.now(); if (now - fpsT0 > 1000) { fps = Math.round(frames * 1000 / (now - fpsT0)); frames = 0; fpsT0 = now; autoQuality(fps); $('tag').textContent = `3D Maker Prediction · ${VERSION} · ${fps} FPS · grafis ${QUALITY[Q.level].name}${Q.auto ? ' (otomatis)' : ''} · K ganti`; }
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
@@ -891,6 +918,7 @@ async function openData(mode, site) {
     }
     busy('Menyiapkan pohon…');
     if (!forest) { forest = new Forest(scene, renderer, hAt); await forest.build(); }
+    applyQuality(Q.level);
     D.trees = forest.plantInPolygons(jams.length ? jams : (batas ? batas.features.filter(f => !/buffer|koridor|iup/i.test(f.jenis)) : []), toWorld, 4, 'ilustrasi', D.roads);
     teleport(sE, sN);
     player.fly = true; player.y = hAt(player.x, player.z) + 60; player.pitch = -0.35;
