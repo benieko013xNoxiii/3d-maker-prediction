@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03.5';
+const VERSION = 'v03.6';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -268,8 +268,18 @@ async function buildBase(busy) {
   let zmin = 1e9, zmax = -1e9, nOk = 0;
   for (let i = 0; i < h.length; i++) if (ok[i]) { nOk++; if (h[i] < zmin) zmin = h[i]; if (h[i] > zmax) zmax = h[i]; }
   if (!nOk) throw new Error('DTM tidak berisi nilai elevasi yang valid.');
-  const hf = fillHoles(h, ok, nx, ny);
+  const hf0 = fillHoles(h, ok, nx, ny);
   const sx = wE / (nx - 1), sy = hN / (ny - 1);
+  // medan ringkas memakai titik TERENDAH di sekitar tiap simpul, supaya tidak pernah berada di atas tanah asli
+  busy('Menyiapkan medan ringkas…');
+  const F = 3, fnx = (nx - 1) * F + 1, fny = (ny - 1) * F + 1;
+  const fine = await D.dtm.heights(b.minx, b.miny, b.maxx, b.maxy, fnx, fny);
+  const hf = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    let m = Infinity;
+    for (let v = Math.max(0, j * F - F); v <= Math.min(fny - 1, j * F + F); v++) for (let u = Math.max(0, i * F - F); u <= Math.min(fnx - 1, i * F + F); u++) { const o = v * fnx + u; if (fine.ok[o] && fine.h[o] < m) m = fine.h[o]; }
+    const o = j * nx + i; hf[o] = (m < Infinity ? Math.min(m, hf0[o]) : hf0[o]) - 0.6;
+  }
   // tekstur basis (juga untuk minimap)
   busy('Membaca foto udara ringkas…');
   const long = 2048, pw = wE >= hN ? long : Math.round(long * wE / hN), ph = wE >= hN ? Math.round(long * hN / wE) : long;
@@ -280,7 +290,7 @@ async function buildBase(busy) {
   const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const o = j * nx + i, [x, z] = toWorld(b.minx + i * sx, b.maxy - j * sy);
-    pos[o * 3] = x; pos[o * 3 + 1] = hf[o] - 0.4; pos[o * 3 + 2] = z; uv[o * 2] = i / (nx - 1); uv[o * 2 + 1] = 1 - j / (ny - 1);
+    pos[o * 3] = x; pos[o * 3 + 1] = hf[o]; pos[o * 3 + 2] = z; uv[o * 2] = i / (nx - 1); uv[o * 2 + 1] = 1 - j / (ny - 1);
   }
   const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let k = 0;
   for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, c = a + 1, d = a + nx, e = d + 1; idx[k++] = a; idx[k++] = d; idx[k++] = c; idx[k++] = c; idx[k++] = d; idx[k++] = e; }
@@ -289,7 +299,7 @@ async function buildBase(busy) {
   // masker petak: di petak yang sudah punya medan detail, medan ringkas tidak digambar (supaya tidak menutupi tanah)
   const ntx = Math.ceil(wE / TILE), nty = Math.ceil(hN / TILE);
   const maskData = new Uint8Array(ntx * nty), maskTex = new THREE.DataTexture(maskData, ntx, nty, THREE.RedFormat, THREE.UnsignedByteType);
-  maskTex.magFilter = maskTex.minFilter = THREE.NearestFilter; maskTex.needsUpdate = true;
+  maskTex.magFilter = maskTex.minFilter = THREE.NearestFilter; maskTex.unpackAlignment = 1; maskTex.generateMipmaps = false; maskTex.needsUpdate = true; // lebar petak bisa ganjil (SMO: 45)
   const bmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 6 });
   bmat.onBeforeCompile = (sh) => {
     sh.uniforms.tileMask = { value: maskTex }; sh.uniforms.tileInfo = { value: new THREE.Vector4(D.cx - b.minx, D.cy - b.miny, ntx, nty) };
@@ -473,6 +483,7 @@ async function loadTile(t, lod) {
   if (lod <= 1 && D.roads) { const rm = roadMesh(t, h, s); if (rm) mesh.add(rm); }
   return { mesh, h, seg: s };
 }
+function hereTile() { const b = D.dtm.bounds, [E, N] = toUTM(player.x, player.z); return W.tiles.get(Math.floor((E - b.minx) / TILE) + ',' + Math.floor((N - b.miny) / TILE)); }
 function setMask(t, v) { const B = W.base; if (!B || !B.maskData) return; B.maskData[t.tj * B.ntx + t.ti] = v; B.maskTex.needsUpdate = true; }
 function disposeTile(t) {
   if (!t.mesh) return;
@@ -505,7 +516,7 @@ function updateTiles() {
       const old = t.mesh; t.mesh = r.mesh; t.h = r.h; t.seg = r.seg; t.lod = lod; scene.add(r.mesh);
       if (old) disposeMesh(old);
       W.loaded++; setMask(t, 255);
-    }).catch(err => { inflight--; t.loading = false; t.failAt = performance.now(); console.error('Petak gagal dimuat', t.key, err); });
+    }).catch(err => { inflight--; t.loading = false; t.failAt = performance.now(); W.fail = (W.fail || 0) + 1; W.lastErr = String(err && err.message || err).slice(0, 80); console.error('Petak gagal dimuat', t.key, err); });
   }
 }
 
@@ -978,7 +989,7 @@ function hud() {
   $('where').textContent = (inn.length ? 'Dalam ' + [...new Set(inn.map(JNAME))].sort().join(' · ') : (validAt(E, N) ? 'Di luar batas' : 'Di luar data DTM')) + (hasIup && !(z && [...z].some(j => /iup/i.test(j))) ? ' · ⚠ luar IUP' : '');
   drawCompass();
   const fs = forest && forest.stats ? ` · pohon 3D ${forest.stats.near}, jauh ${fmt(forest.stats.imp, 0)}` : '';
-  $('load').textContent = (W.queue || inflight ? `Memuat petak medan… (${W.queue} antre)` : `Petak termuat: ${W.active.filter(t => t.mesh).length} dari ${W.active.length}`) + fs;
+  $('load').textContent = (W.queue || inflight ? `Memuat petak medan… (${W.queue} antre)` : `Petak termuat: ${W.active.filter(t => t.mesh).length} dari ${W.active.length}`) + (W.fail ? ` · ⚠ ${W.fail} gagal (${W.lastErr})` : '') + (hereTile() && !hereTile().mesh ? ' · petak di posisimu belum termuat' : '') + fs;
 }
 function loop() {
   const nowT = performance.now(), dt = Math.min((nowT - lastT) / 1000, 0.05); lastT = nowT;
