@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03.2';
+const VERSION = 'v03.3';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -389,13 +389,17 @@ function roadMesh(t, hg, s) {
     const { P, w } = D.roads[li]; let run = [];
     const flush = () => {
       if (run.length >= 2) {
-        const base = pos.length / 3; let acc = 0;
+        const base = pos.length / 3; let acc = 0, ph = null;
         for (let k = 0; k < run.length; k++) {
+          const hc = hT(run[k][0], run[k][1]);
+          // ruas yang naik/turun tajam (garis jalan tidak cocok dengan DTM, mis. menabrak dinding tambang) tidak digambar
+          const steep = k && Math.abs(hc - ph) > 0.6 * Math.max(1, Math.hypot(run[k][0] - run[k - 1][0], run[k][1] - run[k - 1][1]));
+          ph = hc;
           const [e, n] = run[k], [pe, pn] = run[Math.max(0, k - 1)], [ne, nn] = run[Math.min(run.length - 1, k + 1)];
           let dx = ne - pe, dy = nn - pn; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
           if (k) acc += Math.hypot(e - run[k - 1][0], n - run[k - 1][1]);
-          for (const sg of [1, -1]) { const ee = e - dy * w / 2 * sg, en = n + dx * w / 2 * sg, [x, z] = toWorld(ee, en); pos.push(x, Math.max(hT(ee, en), hT(e, n)) + 0.12, z); uv.push(sg > 0 ? 0 : 1, acc / w); }
-          if (k) { const a = base + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+          for (const sg of [1, -1]) { const ee = e - dy * w / 2 * sg, en = n + dx * w / 2 * sg, [x, z] = toWorld(ee, en); pos.push(x, hc + 0.12, z); uv.push(sg > 0 ? 0 : 1, acc / w); }
+          if (k && !steep) { const a = base + (k - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         }
       }
       run = [];
