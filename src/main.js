@@ -5,7 +5,7 @@ import { fromBlob } from 'geotiff';
 import { Forest, ARCH } from './trees.js';
 import { auth, signIn, whoAmI, findRoot, siteFiles, children, getBytes, tiffFromDrive, groupShp, readShp, periodOf, preloadGis, ROOT_NAME } from './drive.js';
 
-const VERSION = 'v03.1';
+const VERSION = 'v03.2';
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = (n, d = 1) => Number(n).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -286,12 +286,24 @@ async function buildBase(busy) {
   for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, c = a + 1, d = a + nx, e = d + 1; idx[k++] = a; idx[k++] = d; idx[k++] = c; idx[k++] = c; idx[k++] = d; idx[k++] = e; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
   const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso;
-  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 6 }));
+  // masker petak: di petak yang sudah punya medan detail, medan ringkas tidak digambar (supaya tidak menutupi tanah)
+  const ntx = Math.ceil(wE / TILE), nty = Math.ceil(hN / TILE);
+  const maskData = new Uint8Array(ntx * nty), maskTex = new THREE.DataTexture(maskData, ntx, nty, THREE.RedFormat, THREE.UnsignedByteType);
+  maskTex.magFilter = maskTex.minFilter = THREE.NearestFilter; maskTex.needsUpdate = true;
+  const bmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 6 });
+  bmat.onBeforeCompile = (sh) => {
+    sh.uniforms.tileMask = { value: maskTex }; sh.uniforms.tileInfo = { value: new THREE.Vector4(D.cx - b.minx, D.cy - b.miny, ntx, nty) };
+    sh.vertexShader = 'varying vec3 vBW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vBW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform sampler2D tileMask; uniform vec4 tileInfo; varying vec3 vBW;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+      vec2 ti = floor(vec2(vBW.x + tileInfo.x, tileInfo.y - vBW.z) / ${TILE}.0);
+      if (ti.x >= 0.0 && ti.y >= 0.0 && ti.x < tileInfo.z && ti.y < tileInfo.w && texture2D(tileMask, (ti + 0.5) / tileInfo.zw).r > 0.5) discard;`);
+  };
+  const mesh = new THREE.Mesh(g, bmat);
   scene.add(mesh);
   // dataran luar (di bawah), tersamar kabut
   const outer = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), new THREE.MeshStandardMaterial({ color: new THREE.Color(`rgb(${OUTSIDE})`), roughness: 1 }));
   outer.rotation.x = -Math.PI / 2; outer.position.y = zmin - 2; scene.add(outer);
-  W.base = { nx, ny, sx, sy, h: hf, ok, zmin, zmax, canvas, mesh, cellArea: sx * sy, nOk };
+  W.base = { nx, ny, sx, sy, h: hf, ok, zmin, zmax, canvas, mesh, cellArea: sx * sy, nOk, maskData, maskTex, ntx };
   // daftar petak aktif (yang berisi data)
   const tx = Math.ceil(wE / TILE), ty = Math.ceil(hN / TILE);
   for (let tj = 0; tj < ty; tj++) for (let ti = 0; ti < tx; ti++) {
@@ -457,10 +469,11 @@ async function loadTile(t, lod) {
   if (lod <= 1 && D.roads) { const rm = roadMesh(t, h, s); if (rm) mesh.add(rm); }
   return { mesh, h, seg: s };
 }
+function setMask(t, v) { const B = W.base; if (!B || !B.maskData) return; B.maskData[t.tj * B.ntx + t.ti] = v; B.maskTex.needsUpdate = true; }
 function disposeTile(t) {
   if (!t.mesh) return;
   disposeMesh(t.mesh);
-  t.mesh = null; t.h = null; t.lod = -1;
+  t.mesh = null; t.h = null; t.lod = -1; setMask(t, 0);
 }
 let inflight = 0;
 const MAX_INFLIGHT = 3;
@@ -487,7 +500,7 @@ function updateTiles() {
       if (t.want < 0) { disposeMesh(r.mesh); return; }
       const old = t.mesh; t.mesh = r.mesh; t.h = r.h; t.seg = r.seg; t.lod = lod; scene.add(r.mesh);
       if (old) disposeMesh(old);
-      W.loaded++;
+      W.loaded++; setMask(t, 1);
     }).catch(err => { inflight--; t.loading = false; t.failAt = performance.now(); console.error('Petak gagal dimuat', t.key, err); });
   }
 }

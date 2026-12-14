@@ -1,6 +1,6 @@
 {
   "name": "3d-maker-prediction",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Aplikasi web 3D simulasi & prediksi revegetasi",
   "dependencies": {
